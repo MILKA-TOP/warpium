@@ -37,7 +37,7 @@ Status: **done** (merged), **review** (PR open), **wip** (in progress), **planne
 | # | Item | Status |
 | --- | --- | --- |
 | 1 | "Open in new tab" in the Project Explorer opened the repo root, not the chosen folder | done (#8) |
-| 2 | Global search: `.gitignore` toggle and include/exclude globs | review (#51, in the Find in Files popup) |
+| 2 | Global search: `.gitignore` toggle and include/exclude globs | done (#51, in the Find in Files popup) |
 | 3 | Git log / graph view, identical to IDEA | done (#42); follow-ups below |
 | 4 | Notification when upstream Warp has new commits | done (#9, plus the Upstream Watch workflow) |
 | 5 | Paste images into CLI agents inside Docker containers and SSH sessions | done (#41) |
@@ -57,8 +57,8 @@ Status: **done** (merged), **review** (PR open), **wip** (in progress), **planne
 | 19 | Git blame / Annotate | done (#42) |
 | 20 | Change markers in the gutter and Rollback, like IDEA | done (#42); follow-ups below |
 | 21 | Search Everywhere on `cmd-O` (All / Classes / Symbols / Files) | done (#39) |
-| 22 | Find in Files on `cmd-shift-F`, plus a Text tab in `cmd-O` | review (#51) |
-| 23 | Code Review panel → JetBrains Commit tool window: group by directory/repository, expand/collapse all, collapsed-by-default file list, unversioned files, rollback selected files, stash tab, amend commit, fast open | research done (#47) |
+| 22 | Find in Files on `cmd-shift-F`, plus a Text tab in `cmd-O` | done (#51) |
+| 23 | Code Review panel → JetBrains Commit tool window: group by directory/repository, expand/collapse all, collapsed-by-default file list, unversioned files, rollback selected files, stash tab, amend commit, fast open | done (#48); JB-density rows, commit file selection, row context menu (Add to VCS / Create Patch / Shelve) in review |
 
 Also done along the way: Warpium self-update from GitHub Releases (#11), the fork's CI and release
 workflows, the test VM MCP server (`tools/mac-mcp`).
@@ -75,16 +75,21 @@ workflows, the test VM MCP server (`tools/mac-mcp`).
 7. Item 13 phase B, remaining PRs (input, launching, stable texture, physical devices).
 8. Items 16 and 17.
 
-Git tools follow-ups found in the VM check of #42: in a narrow pane the commit subject column
-collapses before author and date (IDEA shrinks author and date first); the filter fields collapse to
-empty boxes when narrow; clicking the 2 px gutter marker doesn't open the change (the palette's "Show
-change at cursor" does; IDEA's marker is wider and opens a popup); after Rollback the editor still
-shows the unsaved dot although the text equals HEAD; the hunk bar stays after Esc; the Git Log opens
-as a small split instead of a tool window (dock it in the bottom panel).
+Git tools follow-ups found in the VM check of #42: ~~in a narrow pane the commit subject column
+collapses before author and date~~ (fixed: author/date shrink first); ~~the filter fields collapse to
+empty boxes when narrow~~ (fixed: 100px minimum); ~~clicking the 2 px gutter marker doesn't open the
+change~~ (fixed: the whole gutter width opens it); after Rollback the editor still
+shows the unsaved dot although the text equals HEAD (**open** — a version race between the manual
+discard and the file watcher's reload, needs a running app to pin down); ~~the hunk bar stays after
+Esc~~ (fixed); the Git Log opens
+as a small split instead of a tool window (dock it in the bottom panel, **open**). Also fixed from
+the same list: Go to Parent Commit stalling when scrolled up, a stale file-diff race across commits,
+the visible-range over-read on restart, selection lost on Refresh, cross-repo commit matching, and
+the diff viewer's silent 20,000-line truncation.
 
-Small follow-ups found in VM checks: the Classes tab of `cmd-O` says "No Results Found" on an empty
-query; the Devices pane header shows `DevicesFake AVD 5900` and the Git Log header `Git Logkt` without a
-separator.
+Small follow-ups found in VM checks: ~~the Classes tab of `cmd-O` says "No Results Found" on an empty
+query~~ (fixed: a hint); ~~the Devices pane header shows `DevicesFake AVD 5900` and the Git Log header
+`Git Logkt` without a separator~~ (fixed: a middot separator).
 
 ## Item details and decisions
 
