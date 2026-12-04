@@ -2,16 +2,14 @@
 //! blocks; callers run it off the UI thread.
 
 use std::ffi::OsString;
-use std::fmt;
-use std::fs;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, SystemTime};
+use std::{fmt, fs};
 
+use chrono::{DateTime, FixedOffset, Local};
 use instant::Instant;
-
-use chrono::Local;
 
 use crate::inspect::{self, ContainerInfo, SelectionHints};
 use crate::invocation::{ContainerInvocation, ContainerRef, SshInvocation, Target};
@@ -132,6 +130,8 @@ pub struct PasteRequest {
 pub struct OwnedHints {
     pub cwd: Option<PathBuf>,
     pub hostname: Option<String>,
+    /// When the host shell submitted the container's launch command.
+    pub started_at: Option<DateTime<FixedOffset>>,
 }
 
 impl OwnedHints {
@@ -139,6 +139,7 @@ impl OwnedHints {
         SelectionHints {
             cwd: self.cwd.as_deref(),
             hostname: self.hostname.as_deref(),
+            started_at: self.started_at,
         }
     }
 }
@@ -441,7 +442,7 @@ fn resolve_container(
         &invocation.container,
         &request.hints.borrowed(),
     )
-    .ok_or_else(|| PasteError::NoContainer(format!("No running {} was found.", describe())))?;
+    .ok_or_else(|| PasteError::NoContainer(format!("No unambiguous running {} was found. Set warpium.container_image_paste_container to its name or start the session with --name.", describe())))?;
     Ok(ResolvedContainer {
         id: container.id.clone(),
         display_name: container.display_name().to_owned(),
@@ -465,7 +466,26 @@ fn paste_into_container(
         .find_program(&invocation.program)
         .ok_or_else(|| PasteError::ProgramNotFound(invocation.program.clone()))?;
     let mut container = resolve_container(request, &program, invocation)?;
-    let dir = request.remote_dir.as_str();
+    if container.info.is_none() && request.hints.cwd.is_some() {
+        container.info = inspect_containers(tools, &program, invocation, &[&container.id])
+            .ok()
+            .and_then(|containers| containers.into_iter().next());
+    }
+    let project_dir = container.info.as_ref().and_then(|info| {
+        let cwd = request.hints.cwd.as_deref()?;
+        let mount = inspect::mount_for_cwd(&info.mounts, cwd)?;
+        Some(format!(
+            "{}/{}",
+            mount.destination.trim_end_matches('/'),
+            naming::MOUNT_PASTE_DIR
+        ))
+    });
+    let dir = project_dir.as_deref().unwrap_or(&request.remote_dir);
+    let write_script = if project_dir.is_some() {
+        naming::PROJECT_WRITE_SCRIPT
+    } else {
+        REMOTE_WRITE_SCRIPT
+    };
 
     let mut errors = Vec::new();
     let exec = |name: &str, bytes: &[u8]| {
@@ -480,7 +500,7 @@ fn paste_into_container(
                     &container.id,
                     "sh",
                     "-c",
-                    REMOTE_WRITE_SCRIPT,
+                    write_script,
                     "warpium-paste",
                     dir,
                     name,

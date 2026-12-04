@@ -196,6 +196,8 @@ pub struct SelectionHints<'a> {
     /// The session's hostname as reported by its shell, when Warp tracks the shell inside the
     /// container: Docker's default hostname is the short container id.
     pub hostname: Option<&'a str>,
+    /// When the host shell submitted the container's launch command.
+    pub started_at: Option<DateTime<FixedOffset>>,
 }
 
 fn hostname_matches(container: &ContainerInfo, hostname: Option<&str>) -> bool {
@@ -272,7 +274,40 @@ fn compose_project_matches(container: &ContainerInfo, project: Option<&str>) -> 
         .any(|label| container.labels.get(*label) == Some(&project))
 }
 
-/// Picks the running container `target` refers to; the newest one when several match equally.
+fn run_started_score(container: &ContainerInfo, hints: &SelectionHints<'_>) -> Option<i64> {
+    match (hints.started_at, container.created) {
+        (Some(started), Some(created)) => {
+            let delta = created.signed_duration_since(started).num_milliseconds();
+            (delta >= -2000).then_some(-delta.abs())
+        }
+        (Some(_), None) => None,
+        (None, _) => Some(0),
+    }
+}
+
+fn unique_best<'a, S: Ord>(
+    candidates: impl Iterator<Item = (&'a ContainerInfo, S)>,
+) -> Option<&'a ContainerInfo> {
+    let mut best = None;
+    let mut tied = false;
+    for (container, score) in candidates {
+        match &best {
+            Some((_, best_score)) if score < *best_score => {}
+            Some((_, best_score)) if score == *best_score => tied = true,
+            Some(_) | None => {
+                best = Some((container, score));
+                tied = false;
+            }
+        }
+    }
+    if tied {
+        None
+    } else {
+        best.map(|(container, _)| container)
+    }
+}
+
+/// Picks a running container using the session's identity, project and launch time.
 pub fn select_container<'a>(
     containers: &'a [ContainerInfo],
     target: &ContainerRef,
@@ -288,31 +323,53 @@ pub fn select_container<'a>(
                         && container.id.starts_with(name.as_str()))
             })
             .max_by_key(|container| container.created),
-        ContainerRef::Image(image) => running
-            .filter(|container| image_matches(container, image))
-            .max_by_key(|container| {
-                (
-                    hostname_matches(container, hints.hostname),
-                    container.created,
-                )
-            }),
-        ContainerRef::ComposeService(service) => running
-            .filter(|container| {
-                container.labels.get(COMPOSE_SERVICE_LABEL) == Some(&service.service)
-                    && compose_project_matches(container, service.project.as_deref())
-            })
-            .max_by_key(|container| {
-                let one_off = container
-                    .labels
-                    .get(COMPOSE_ONE_OFF_LABEL)
-                    .is_some_and(|value| value.eq_ignore_ascii_case("true"));
-                (
-                    hostname_matches(container, hints.hostname),
-                    compose_dir_score(container, service, hints),
-                    one_off == service.one_off,
-                    container.created,
-                )
-            }),
+        ContainerRef::Image(image) => unique_best(
+            running
+                .filter(|container| image_matches(container, image))
+                .filter_map(|container| {
+                    let hostname = hostname_matches(container, hints.hostname);
+                    let started = if hostname {
+                        0
+                    } else {
+                        run_started_score(container, hints)?
+                    };
+                    let project = hints
+                        .cwd
+                        .and_then(|cwd| mount_for_cwd(&container.mounts, cwd))
+                        .map_or(0, |mount| mount.source.len());
+                    Some((container, (hostname, project, started)))
+                }),
+        ),
+        ContainerRef::ComposeService(service) => unique_best(
+            running
+                .filter(|container| {
+                    container.labels.get(COMPOSE_SERVICE_LABEL) == Some(&service.service)
+                        && compose_project_matches(container, service.project.as_deref())
+                })
+                .filter_map(|container| {
+                    let hostname = hostname_matches(container, hints.hostname);
+                    let one_off_label = container.labels.get(COMPOSE_ONE_OFF_LABEL);
+                    let one_off =
+                        one_off_label.is_some_and(|value| value.eq_ignore_ascii_case("true"));
+                    if one_off_label.is_some() && one_off != service.one_off && !hostname {
+                        return None;
+                    }
+                    let started = if service.one_off && one_off && !hostname {
+                        run_started_score(container, hints)?
+                    } else {
+                        0
+                    };
+                    Some((
+                        container,
+                        (
+                            hostname,
+                            compose_dir_score(container, service, hints),
+                            one_off == service.one_off,
+                            started,
+                        ),
+                    ))
+                }),
+        ),
     }
 }
 

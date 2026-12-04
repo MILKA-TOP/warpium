@@ -71,8 +71,11 @@ Warpium therefore pastes each path as its own bracketed paste (separated by spac
 | **(c) A bind-mounted host folder** (`docker inspect` → `Mounts`; the mount holding the shell's directory → `<source>/.warpium/paste/`, git-ignored, path mapped to `<destination>/…`) | No container commands at all. | Only for local daemons and when the project is mounted; writes into the project folder. |
 | (d) Typing a base64 heredoc into the session | Needs nothing. | Would type into the agent's prompt, not a shell; out of the question. |
 
-**Implemented:** (a), falling back to (b), then (c). The default folder is `/tmp/warpium-paste` in
-the container. Every name is `warpium-<original stem or "paste">-<YYYYMMDD-HHMMSS-ms>-<n>.<ext>`,
+**Implemented:** (a), falling back to (b), then (c). When the shell's project is bind-mounted,
+the container CLI writes into `<destination>/.warpium/paste` and adds a `.gitignore` there. This
+keeps images in the shared workspace available to agent tools. Otherwise the folder is
+`/tmp/warpium-paste` in the container. Every name is
+`warpium-<original stem or "paste">-<YYYYMMDD-HHMMSS-ms>-<n>.<ext>`,
 sanitized to `[A-Za-z0-9._-]` so it needs no quoting.
 
 **Cleanup.** After a paste, `find /tmp/warpium-paste -name 'warpium-*' -mmin +1440 -exec rm -f {} +`
@@ -106,6 +109,12 @@ warpified SSH session.
   usual install folders, since apps started from the Dock get a minimal `PATH`.
 
 ## Future work
+
+Container selection correlates `run` containers with the host block's submission time, allowing
+two seconds of clock skew. A later `compose run` of the same service no longer steals earlier
+sessions' pastes. Hostname and project hints take precedence; equally matching containers produce
+an error instead of guessing. `warpium.container_image_paste_container` overrides automatic
+container detection, including recognized Docker commands.
 
 - `kubectl exec -it <pod> -- …` (same `exec -i … cat` approach with `kubectl exec -i`), Dev
   Containers (`devcontainer exec`, container found by its `devcontainer.local_folder` label) and

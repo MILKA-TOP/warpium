@@ -1105,14 +1105,18 @@ and cleanup, and the copy methods against a fake `docker`/`ssh` script),
   Commands typed in a shell on another machine (a warpified SSH session) aren't parsed, since the
   Mac's CLIs can't reach what they name. This takes precedence over Warp's `^V` hand-off to host
   agents, which can't work there.
-- **Which container.** `exec`, `attach`, `start` and `--name` name it. `run` without a name: the
-  newest running container of the image (`ps -q` + `inspect`, references normalized). Compose: the
+- **Which container.** `exec`, `attach`, `start` and `--name` name it. `run` without a name:
+  correlate the container's creation with the host command's submission time (`ps -q` + `inspect`,
+  references normalized), allowing two seconds of clock skew. Compose: the
   service's container in the `-p` project, else the project whose working directory is the
   `--project-directory`/`-f` folder or the shell's directory or a parent; one-off containers first
-  for `run`, the service's own for `exec`. Global options selecting the daemon (`--context`, `-H`,
+  for `run`, the service's own for `exec`; launch time distinguishes concurrent runs of one service.
+  Equally matching containers produce an error. The configured container override takes priority
+  over automatic container detection. Global options selecting the daemon (`--context`, `-H`,
   `--connection`, …) are passed on.
 - **Copying.** `exec -i <id> sh -c '… cat > "$1/$2"'` with the image on stdin into
-  `/tmp/warpium-paste`, else `cp` (staged world-readable), else the writable bind mount holding the
+  `<destination>/.warpium/paste` when the shell's project is bind-mounted (with a `.gitignore`),
+  otherwise `/tmp/warpium-paste`, else `cp` (staged world-readable), else the writable bind mount holding the
   shell's directory (`<source>/.warpium/paste/`, with a `*` `.gitignore`). SSH: the session's
   `-p`/`-i`/`-J`/`-F`/`-o`/`-l` options plus `BatchMode=yes`, so it needs key auth or a
   `ControlMaster` connection. Files are named

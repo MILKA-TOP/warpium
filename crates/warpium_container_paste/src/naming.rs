@@ -144,6 +144,10 @@ pub fn remote_cleanup_script() -> String {
 /// standard input to `<dir>/<name>`, readable by everyone.
 pub const REMOTE_WRITE_SCRIPT: &str = "umask 022 && mkdir -p \"$1\" && cat > \"$1/$2\"";
 
+/// Writes an image into a shared project without exposing pasted files as untracked changes.
+pub const PROJECT_WRITE_SCRIPT: &str =
+    "umask 022 && mkdir -p \"$1\" && printf '*\\n' > \"$1/.gitignore\" && cat > \"$1/$2\"";
+
 #[cfg(test)]
 #[path = "naming_tests.rs"]
 mod tests;

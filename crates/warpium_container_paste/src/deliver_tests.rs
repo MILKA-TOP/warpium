@@ -1,10 +1,13 @@
 #![cfg(unix)]
 
 use std::fs;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
+use std::process::Stdio;
 use std::time::Duration;
 
+use command::blocking::Command;
 use tempfile::TempDir;
 
 use super::*;
@@ -217,12 +220,9 @@ fn resolves_run_sessions_through_ps_and_inspect() {
         inspect_json,
         ..Behavior::default()
     });
-    let pasted = paste(&request(
-        &cli,
-        "docker run -it --rm node:20 claude",
-        vec![png(b"x")],
-    ))
-    .unwrap();
+    let mut request = request(&cli, "docker run -it --rm node:20 claude", vec![png(b"x")]);
+    request.hints.started_at = DateTime::parse_from_rfc3339("2026-11-19T10:59:59Z").ok();
+    let pasted = paste(&request).unwrap();
     assert_eq!(pasted.destination, "new");
     let log = cli.log();
     assert!(
@@ -389,4 +389,47 @@ fn removes_old_files_from_host_folders() {
     assert!(!old.exists());
     assert!(dir.path().join("warpium-new.png").exists());
     assert!(dir.path().join("keep.txt").exists());
+}
+
+#[test]
+fn copies_into_the_shared_project_before_using_container_tmp() {
+    let project = tempfile::tempdir().unwrap();
+    let source = project.path().display().to_string();
+    let cli = FakeCli::new(Behavior {
+        inspect_json: format!(
+            r#"[{{"Id":"abc","Name":"/web","State":{{"Running":true}},
+            "Mounts":[{{"Type":"bind","Source":"{source}","Destination":"/workspace","RW":true}}],
+            "Config":{{"Image":"node"}}}}]"#
+        ),
+        ..Behavior::default()
+    });
+    let mut request = request(&cli, "docker exec -it web zsh", vec![png(b"img")]);
+    request.hints.cwd = Some(project.path().join("src"));
+    let pasted = paste(&request).unwrap();
+    assert_eq!(pasted.method, Method::Exec);
+    assert!(pasted.paths[0].starts_with("/workspace/.warpium/paste/"));
+    assert_eq!(cli.received(file_name_of(&pasted.paths[0])), b"img");
+    assert!(cli.log().contains("/workspace/.warpium/paste"));
+}
+
+#[test]
+fn project_write_script_preserves_image_bytes_and_ignores_pasted_files() {
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path().join("project with spaces/.warpium/paste");
+    let mut child = Command::new("sh")
+        .args(["-c", naming::PROJECT_WRITE_SCRIPT, "warpium-paste"])
+        .arg(&dir)
+        .arg("image.png")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"image\0bytes")
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(fs::read(dir.join("image.png")).unwrap(), b"image\0bytes");
+    assert_eq!(fs::read_to_string(dir.join(".gitignore")).unwrap(), "*\n");
 }

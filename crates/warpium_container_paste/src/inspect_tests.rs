@@ -141,7 +141,7 @@ fn compose_labels<'a>(
 }
 
 #[test]
-fn selects_the_newest_running_container_of_an_image() {
+fn selects_the_container_created_for_the_run() {
     let mut stopped = container("cccccccccccccccc", "node:20", "2026-11-19T12:00:00Z", &[]);
     stopped.running = false;
     let containers = vec![
@@ -158,7 +158,10 @@ fn selects_the_newest_running_container_of_an_image() {
     let selected = select_container(
         &containers,
         &ContainerRef::Image("node:20".to_owned()),
-        &SelectionHints::default(),
+        &SelectionHints {
+            started_at: DateTime::parse_from_rfc3339("2026-11-19T10:59:59Z").ok(),
+            ..SelectionHints::default()
+        },
     )
     .unwrap();
     assert_eq!(selected.id, "bbbbbbbbbbbbbbbb");
@@ -182,6 +185,7 @@ fn the_hostname_hint_wins_over_age() {
     let hints = SelectionHints {
         cwd: None,
         hostname: Some("aaaaaaaaaaaa"),
+        started_at: None,
     };
     let selected = select_container(
         &containers,
@@ -260,6 +264,7 @@ fn compose_prefers_the_project_in_the_shell_directory() {
     let hints = SelectionHints {
         cwd: Some(Path::new("/Users/me/proj")),
         hostname: None,
+        started_at: None,
     };
     let selected = select_container(&containers, &compose("app", true), &hints).unwrap();
     assert_eq!(selected.id, "bbbbbbbbbbbbbbbb");
@@ -268,18 +273,18 @@ fn compose_prefers_the_project_in_the_shell_directory() {
     let hints = SelectionHints {
         cwd: Some(Path::new("/Users/me/proj/src")),
         hostname: None,
+        started_at: None,
     };
     let selected = select_container(&containers, &compose("app", true), &hints).unwrap();
     assert_eq!(selected.id, "bbbbbbbbbbbbbbbb");
 
-    // Without a directory, the newest container of the service.
+    // Without a directory or launch time, the project is ambiguous.
     let selected = select_container(
         &containers,
         &compose("app", true),
         &SelectionHints::default(),
-    )
-    .unwrap();
-    assert_eq!(selected.id, "aaaaaaaaaaaaaaaa");
+    );
+    assert!(selected.is_none());
 }
 
 #[test]
@@ -328,6 +333,7 @@ fn compose_explicit_files_and_directories() {
     let hints = SelectionHints {
         cwd: Some(Path::new("/Users/me/proj")),
         hostname: None,
+        started_at: None,
     };
     let with_file = ContainerRef::ComposeService(ComposeService {
         service: "app".to_owned(),
@@ -448,4 +454,94 @@ fn maps_host_paths_into_the_mount() {
         Some("/workspace/.warpium/paste/a.png")
     );
     assert_eq!(container_path(&mount, Path::new("/elsewhere/a.png")), None);
+}
+
+#[test]
+fn compose_run_keeps_the_original_session_when_a_newer_one_starts() {
+    let containers = vec![
+        container(
+            "aaaaaaaaaaaaaaaa",
+            "x",
+            "2026-11-19T10:00:01Z",
+            &compose_labels("proj", "claude", "True", "/Users/me/proj"),
+        ),
+        container(
+            "bbbbbbbbbbbbbbbb",
+            "x",
+            "2026-11-19T11:00:01Z",
+            &compose_labels("proj", "claude", "True", "/Users/me/proj"),
+        ),
+    ];
+    let hints = SelectionHints {
+        cwd: Some(Path::new("/Users/me/proj")),
+        started_at: DateTime::parse_from_rfc3339("2026-11-19T10:00:00Z").ok(),
+        ..SelectionHints::default()
+    };
+    assert_eq!(
+        select_container(&containers, &compose("claude", true), &hints)
+            .unwrap()
+            .id,
+        "aaaaaaaaaaaaaaaa"
+    );
+}
+
+#[test]
+fn refuses_ambiguous_run_sessions_without_identity_or_launch_time() {
+    let containers = vec![
+        container("aaaaaaaaaaaaaaaa", "node:20", "2026-11-19T10:00:01Z", &[]),
+        container("bbbbbbbbbbbbbbbb", "node:20", "2026-11-19T11:00:01Z", &[]),
+    ];
+    assert!(
+        select_container(
+            &containers,
+            &ContainerRef::Image("node:20".to_owned()),
+            &SelectionHints::default()
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn run_does_not_reuse_a_container_created_before_the_command() {
+    let containers = vec![container(
+        "aaaaaaaaaaaaaaaa",
+        "node:20",
+        "2026-11-19T10:00:00Z",
+        &[],
+    )];
+    let hints = SelectionHints {
+        started_at: DateTime::parse_from_rfc3339("2026-11-19T11:00:00Z").ok(),
+        ..SelectionHints::default()
+    };
+    assert!(
+        select_container(
+            &containers,
+            &ContainerRef::Image("node:20".to_owned()),
+            &hints
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn compose_run_refuses_equally_matching_sessions() {
+    let containers = vec![
+        container(
+            "aaaaaaaaaaaaaaaa",
+            "x",
+            "2026-11-19T10:00:01Z",
+            &compose_labels("proj", "claude", "True", "/Users/me/proj"),
+        ),
+        container(
+            "bbbbbbbbbbbbbbbb",
+            "x",
+            "2026-11-19T10:00:01Z",
+            &compose_labels("proj", "claude", "True", "/Users/me/proj"),
+        ),
+    ];
+    let hints = SelectionHints {
+        started_at: DateTime::parse_from_rfc3339("2026-11-19T10:00:00Z").ok(),
+        ..SelectionHints::default()
+    };
+    assert!(select_container(&containers, &compose("claude", true), &hints).is_none());
 }
