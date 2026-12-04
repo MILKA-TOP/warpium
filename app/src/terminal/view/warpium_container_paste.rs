@@ -23,7 +23,7 @@ impl TerminalView {
         if !crate::warpium::container_paste::is_enabled(ctx) {
             return None;
         }
-        let (command, pwd) = {
+        let (command, pwd, started_at) = {
             let model = self.model.lock();
             let block = model.block_list().active_block();
             if !block.is_active_and_long_running() {
@@ -32,6 +32,7 @@ impl TerminalView {
             (
                 block.command_with_secrets_unobfuscated(false),
                 block.pwd().cloned(),
+                block.start_ts().map(|time| time.fixed_offset()),
             )
         };
         let session = self
@@ -51,11 +52,19 @@ impl TerminalView {
 
         // A command typed in the host's shell: `docker compose run app zsh`, `ssh box`.
         if is_host_shell && let Some(target) = parse_command(&command, resolve_alias) {
+            let target = if matches!(&target, Target::Container(_)) {
+                crate::warpium::container_paste::override_container(ctx)
+                    .and_then(|container| Target::from_override(&container))
+                    .unwrap_or(target)
+            } else {
+                target
+            };
             return Some((
                 target,
                 OwnedHints {
                     cwd: session.as_ref().and(pwd).map(PathBuf::from),
                     hostname: None,
+                    started_at,
                 },
             ));
         }
@@ -71,6 +80,7 @@ impl TerminalView {
                 OwnedHints {
                     cwd: None,
                     hostname: Some(session.hostname().to_owned()),
+                    started_at: None,
                 },
             ));
         }
